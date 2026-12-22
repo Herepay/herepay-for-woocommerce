@@ -2,6 +2,11 @@
 
 All notable changes to the Herepay Payment Gateway for WooCommerce will be documented in this file.
 
+## [1.0.5] - 2026-12-22
+
+### Fixed
+- Classic checkout no longer shows "Please choose your bank to continue." and blocks the order after a bank has been chosen.
+
 ## [1.0.4] - 2026-11-16
 
 ### Added
