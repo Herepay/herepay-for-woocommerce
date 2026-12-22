@@ -4,7 +4,7 @@ Tags: payment, gateway, woocommerce, herepay, malaysia
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.0.5
+Stable tag: 1.0.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -167,6 +167,10 @@ First, check the troubleshooting section in the plugin documentation. If issues 
 
 == Changelog ==
 
+= 1.0.6 =
+* Fix: the callback URL shown in the settings (`/wc-api/wc_herepay_payment_gateway`) works again. Since 1.0.1 it returned an error, so paid orders stayed pending if the customer closed the browser before returning to the store.
+* Fix: a callback that arrives after the order is already paid no longer changes its status.
+
 = 1.0.5 =
 * Fix: classic checkout no longer shows "Please choose your bank to continue." and blocks the order after a bank has been chosen.
 
@@ -213,6 +217,9 @@ First, check the troubleshooting section in the plugin documentation. If issues 
 * WooCommerce 9.6.0 compatibility
 
 == Upgrade Notice ==
+
+= 1.0.6 =
+Fixes the Herepay callback URL, which has not worked since 1.0.1. Update so paid orders are confirmed even when the customer does not return to the store.
 
 = 1.0.5 =
 Fixes classic checkout blocking every Herepay order after a bank is chosen. Update immediately if you use classic checkout on 1.0.4.

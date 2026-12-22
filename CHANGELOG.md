@@ -2,6 +2,12 @@
 
 All notable changes to the Herepay Payment Gateway for WooCommerce will be documented in this file.
 
+## [1.0.6] - 2026-12-22
+
+### Fixed
+- The callback URL shown in the settings (`/wc-api/wc_herepay_payment_gateway`) works again. Since 1.0.1 it returned an error, so paid orders stayed pending if the customer closed the browser before returning to the store.
+- A callback that arrives after the order is already paid no longer changes its status.
+
 ## [1.0.5] - 2026-12-22
 
 ### Fixed

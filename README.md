@@ -232,6 +232,10 @@ Logs will be saved to `/wp-content/debug.log`
 
 ## Changelog
 
+### Version 1.0.6
+- Fix: the callback URL shown in the settings (`/wc-api/wc_herepay_payment_gateway`) works again. Since 1.0.1 it returned an error, so paid orders stayed pending if the customer closed the browser before returning to the store.
+- Fix: a callback that arrives after the order is already paid no longer changes its status.
+
 ### Version 1.0.5
 - Fix: classic checkout no longer shows "Please choose your bank to continue." and blocks the order after a bank has been chosen.
 
