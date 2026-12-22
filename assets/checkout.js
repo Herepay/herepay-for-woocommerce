@@ -188,7 +188,7 @@ jQuery(function ($) {
 
     // Block "Place order" until a bank is chosen.
     $('form.checkout').on('checkout_place_order_herepay_payment_gateway', function () {
-        if (!state.prefix) {
+        if (!state.bank) {
             showError(i18n.choose_bank || 'Please choose your bank to continue.');
             var $p = picker();
             if ($p.length) {

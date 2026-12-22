@@ -4,7 +4,7 @@ Tags: payment, gateway, woocommerce, herepay, malaysia
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.0.4
+Stable tag: 1.0.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -167,6 +167,9 @@ First, check the troubleshooting section in the plugin documentation. If issues 
 
 == Changelog ==
 
+= 1.0.5 =
+* Fix: classic checkout no longer shows "Please choose your bank to continue." and blocks the order after a bank has been chosen.
+
 = 1.0.4 =
 * New bank picker at checkout: Online Banking and Corporate Banking in an accordion, with searchable bank tiles and bank logos.
 * After choosing a bank the list closes and shows the chosen bank, with a "Change" link.
@@ -210,6 +213,9 @@ First, check the troubleshooting section in the plugin documentation. If issues 
 * WooCommerce 9.6.0 compatibility
 
 == Upgrade Notice ==
+
+= 1.0.5 =
+Fixes classic checkout blocking every Herepay order after a bank is chosen. Update immediately if you use classic checkout on 1.0.4.
 
 = 1.0.4 =
 New bank picker with bank logos, updated branding and a security fix for block checkout. Recommended update for all users.

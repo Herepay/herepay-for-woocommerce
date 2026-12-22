@@ -232,6 +232,9 @@ Logs will be saved to `/wp-content/debug.log`
 
 ## Changelog
 
+### Version 1.0.5
+- Fix: classic checkout no longer shows "Please choose your bank to continue." and blocks the order after a bank has been chosen.
+
 ### Version 1.0.4
 - New bank picker with Online Banking / Corporate Banking tiles, bank logos and search.
 - Updated Herepay logo and redesigned redirect and error pages.
