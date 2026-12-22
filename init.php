@@ -623,7 +623,7 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
         );
         
         // The redirect (or an earlier callback) already recorded this payment: do not move the order back.
-        if ($is_success && $order->is_paid()) {
+        if ($order->is_paid()) {
             $order->add_order_note(__('Herepay callback received. The order was already paid, so nothing changed.', 'herepay-for-woocommerce'));
             status_header(200);
             echo 'OK';
@@ -655,7 +655,7 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
             wc_reduce_stock_levels($order->get_id());
         } else {
             // Update order based on other Herepay status codes
-            switch ($payment_status) {
+            switch (strtolower($payment_status)) { // Herepay sends 'Failed', 'Pending', 'Unauthorized'
                 case '30': // Failed
             case 'failed':
             case 'cancelled':
@@ -849,8 +849,14 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
             wp_redirect($order->get_checkout_order_received_url());
             exit;
         }
+
+        // Already paid (the callback came first): a late failed or pending redirect must not undo it.
+        if ($order->is_paid()) {
+            wp_redirect($order->get_checkout_order_received_url());
+            exit;
+        }
         
-        switch ($payment_status) {
+        switch (strtolower($payment_status)) { // Herepay sends 'Failed', 'Pending', 'Unauthorized'
             case '00': // Success
             case 'success':
             case 'completed':
