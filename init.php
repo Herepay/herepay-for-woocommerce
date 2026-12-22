@@ -36,7 +36,11 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
         $this->callback_url = $this->get_option('callback_url');
 
         add_action('woocommerce_update_options_payment_gateways_' . $this->id, [$this, 'process_admin_options']);
-        add_action('woocommerce_api_' . strtolower(get_class($this)), [$this, 'handle_callback']);
+        // Fixed names, not get_class(): renaming the class in 1.0.1 silently broke the documented URL.
+        // wc_herepay_payment_gateway is the documented one; herepay_wc_payment_gateway answered in 1.0.1 - 1.0.5.
+        foreach (['wc_herepay_payment_gateway', 'herepay_wc_payment_gateway'] as $endpoint) {
+            add_action('woocommerce_api_' . $endpoint, [$this, 'handle_callback']);
+        }
     }
 
     public function init_form_fields() {
@@ -618,6 +622,14 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
             strtolower($message) === 'approved'
         );
         
+        // The redirect (or an earlier callback) already recorded this payment: do not move the order back.
+        if ($is_success && $order->is_paid()) {
+            $order->add_order_note(__('Herepay callback received. The order was already paid, so nothing changed.', 'herepay-for-woocommerce'));
+            status_header(200);
+            echo 'OK';
+            exit;
+        }
+
         if ($is_success) {
             // Verify amount if provided
             if ($amount > 0 && abs($order->get_total() - $amount) > 0.01) {
