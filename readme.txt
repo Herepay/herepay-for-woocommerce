@@ -4,7 +4,7 @@ Tags: payment, gateway, woocommerce, herepay, malaysia
 Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.0.6
+Stable tag: 1.0.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -167,6 +167,15 @@ First, check the troubleshooting section in the plugin documentation. If issues 
 
 == Changelog ==
 
+= 1.0.7 =
+* Security: callbacks and redirects from Herepay are refused unless their checksum is valid, including when the Private Key is not set.
+* Security: an order is completed only when the paid amount and currency match. Otherwise it is put on hold with a note for you to review.
+* Security: the payment amount and customer details are read from the order, so they cannot be changed in the browser.
+* Security: the payment page needs the order key and no longer contains the customer's name, email or phone number. Payment codes can no longer be guessed.
+* Security: an old Herepay message no longer changes an order that was already paid and then refunded or moved to another status.
+* Security: transaction data from Herepay is shown as plain text on the Herepay admin page.
+* Change: Herepay is refused at checkout for orders that are not in Malaysian Ringgit (MYR), because Herepay always charges in MYR.
+
 = 1.0.6 =
 * Fix: the callback URL shown in the settings (`/wc-api/wc_herepay_payment_gateway`) works again. Since 1.0.1 it returned an error, so paid orders stayed pending if the customer closed the browser before returning to the store.
 * Fix: a callback that arrives after the order is already paid no longer changes its status.
@@ -218,6 +227,9 @@ First, check the troubleshooting section in the plugin documentation. If issues 
 * WooCommerce 9.6.0 compatibility
 
 == Upgrade Notice ==
+
+= 1.0.7 =
+Security release: stricter checks on payment confirmations, amounts and customer data. Update immediately. Herepay is now refused for orders that are not in MYR.
 
 = 1.0.6 =
 Fixes the Herepay callback URL, which has not worked since 1.0.1. Update so paid orders are confirmed even when the customer does not return to the store.
