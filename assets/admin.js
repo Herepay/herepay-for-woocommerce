@@ -1,4 +1,22 @@
 jQuery(document).ready(function($) {
+    // API data is untrusted: always insert it with .text(), never as HTML.
+    function notice(type, message) {
+        return $('<div>').addClass('notice notice-' + type).append($('<p>').text(message));
+    }
+
+    function detailRow(label, value) {
+        if (value !== null && typeof value === 'object' && !value.jquery) {
+            value = JSON.stringify(value);
+        }
+        var cell = $('<td>');
+        if (value && value.jquery) {
+            cell.append(value);
+        } else {
+            cell.text(String(value));
+        }
+        return $('<tr>').append($('<th>').text(label + ':'), cell);
+    }
+
     // Test API Connection
     $('#test-connection').on('click', function() {
         var button = $(this);
@@ -20,13 +38,13 @@ jQuery(document).ready(function($) {
                     if (response.data.note) {
                         message += ' (' + response.data.note + ')';
                     }
-                    resultDiv.html('<div class="notice notice-success"><p>' + message + ' (' + response.data.channels_count + ' payment channels available)</p></div>');
+                    resultDiv.empty().append(notice('success', message + ' (' + response.data.channels_count + ' payment channels available)'));
                 } else {
-                    var errorMsg = response.data.message;
+                    var errorNotice = notice('error', response.data.message);
                     if (response.data.debug) {
-                        errorMsg += '<br><small>Debug: ' + response.data.debug + '</small>';
+                        errorNotice.find('p').append('<br>', $('<small>').text('Debug: ' + response.data.debug));
                     }
-                    resultDiv.html('<div class="notice notice-error"><p>' + errorMsg + '</p></div>');
+                    resultDiv.empty().append(errorNotice);
                 }
             },
             error: function(xhr, status, error) {
@@ -41,7 +59,7 @@ jQuery(document).ready(function($) {
                         // Fallback to generic error
                     }
                 }
-                resultDiv.html('<div class="notice notice-error"><p>' + errorMsg + '</p><small>Error details logged to console.</small></div>');
+                resultDiv.empty().append(notice('error', errorMsg));
             },
             complete: function() {
                 button.prop('disabled', false).text('Test API Connection');
@@ -65,6 +83,7 @@ jQuery(document).ready(function($) {
     });
     
     function checkTransactionStatus(paymentCode, resultDiv) {
+        paymentCode = String(paymentCode);
         if (!paymentCode.trim()) {
             resultDiv.html('<div class="notice notice-warning"><p>Please enter a payment code.</p></div>');
             return;
@@ -85,57 +104,49 @@ jQuery(document).ready(function($) {
                 if (response.success) {
                     var data = response.data.data || response.data || {};
                     
-                    var statusHtml = '<div class="notice notice-info">';
-                    statusHtml += '<h4>Transaction Status for: ' + paymentCode + '</h4>';
+                    var result = $('<div class="notice notice-info"></div>');
+                    result.append($('<h4>').text('Transaction Status for: ' + paymentCode));
                     
                     // Check if we have any data to display
                     if (Object.keys(data).length === 0) {
-                        statusHtml += '<p>No transaction data found for this payment code.</p>';
+                        result.append($('<p>').text('No transaction data found for this payment code.'));
                     } else {
-                        statusHtml += '<table class="transaction-details-table">';
+                        var table = $('<table class="transaction-details-table"></table>');
                         
-                        // Handle status field with type checking
                         if (data.status) {
                             var statusValue = String(data.status); // Convert to string to be safe
                             var statusClass = statusValue.toLowerCase().replace(/[^a-z0-9]/g, '-');
-                            statusHtml += '<tr><th>Status:</th><td><span class="status-badge status-' + statusClass + '">' + statusValue + '</span></td></tr>';
+                            table.append(detailRow('Status', $('<span>').addClass('status-badge status-' + statusClass).text(statusValue)));
                         }
                         
-                        // Handle other fields
-                        if (data.amount) {
-                            statusHtml += '<tr><th>Amount:</th><td>RM ' + data.amount + '</td></tr>';
-                        }
-                        if (data.transaction_id) {
-                            statusHtml += '<tr><th>Transaction ID:</th><td>' + data.transaction_id + '</td></tr>';
-                        }
-                        if (data.payment_method) {
-                            statusHtml += '<tr><th>Payment Method:</th><td>' + data.payment_method + '</td></tr>';
-                        }
-                        if (data.bank_prefix) {
-                            statusHtml += '<tr><th>Bank:</th><td>' + data.bank_prefix + '</td></tr>';
-                        }
-                        if (data.created_at) {
-                            statusHtml += '<tr><th>Created:</th><td>' + data.created_at + '</td></tr>';
-                        }
-                        if (data.updated_at) {
-                            statusHtml += '<tr><th>Updated:</th><td>' + data.updated_at + '</td></tr>';
-                        }
+                        var labels = {
+                            amount: 'Amount',
+                            transaction_id: 'Transaction ID',
+                            payment_method: 'Payment Method',
+                            bank_prefix: 'Bank',
+                            created_at: 'Created',
+                            updated_at: 'Updated'
+                        };
+                        Object.keys(labels).forEach(function(key) {
+                            if (data[key]) {
+                                table.append(detailRow(labels[key], key === 'amount' ? 'RM ' + data[key] : data[key]));
+                            }
+                        });
                         
                         // Show any additional fields
-                        for (var key in data) {
-                            if (data.hasOwnProperty(key) && !['status', 'amount', 'transaction_id', 'payment_method', 'bank_prefix', 'created_at', 'updated_at'].includes(key)) {
-                                statusHtml += '<tr><th>' + key.charAt(0).toUpperCase() + key.slice(1) + ':</th><td>' + data[key] + '</td></tr>';
+                        Object.keys(data).forEach(function(key) {
+                            if (key !== 'status' && !labels.hasOwnProperty(key)) {
+                                table.append(detailRow(key.charAt(0).toUpperCase() + key.slice(1), data[key]));
                             }
-                        }
+                        });
                         
-                        statusHtml += '</table>';
+                        result.append(table);
                     }
                     
-                    statusHtml += '</div>';
-                    resultDiv.html(statusHtml);
+                    resultDiv.empty().append(result);
                 } else {
                     var errorMessage = response.data && response.data.message ? response.data.message : 'Unknown error occurred';
-                    resultDiv.html('<div class="notice notice-error"><p>' + errorMessage + '</p></div>');
+                    resultDiv.empty().append(notice('error', errorMessage));
                 }
             },
             error: function() {
