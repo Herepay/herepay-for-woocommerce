@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Herepay Payment Gateway for WooCommerce
  * Description: Herepay Payment Gateway for WooCommerce - Accept secure online payments through Herepay.
- * Version: 1.0.6
+ * Version: 1.0.7
  * Author: Herepay
  * Author URI: https://herepay.org
  * Text Domain: herepay-for-woocommerce
@@ -20,7 +20,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('HEREPAY_FOR_WOOCOMMERCE_VERSION', '1.0.6');
+define('HEREPAY_FOR_WOOCOMMERCE_VERSION', '1.0.7');
 define('HEREPAY_FOR_WOOCOMMERCE_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('HEREPAY_FOR_WOOCOMMERCE_PLUGIN_PATH', plugin_dir_path(__FILE__));
 
@@ -196,39 +196,30 @@ function herepay_handle_payment_processing()
         wp_die(esc_html__('Security verification failed. Please try again.', 'herepay-for-woocommerce'));
     }
 
-    // Validate required fields first
-    if (!isset($_POST['order_id']) || !isset($_POST['payment_code']) || !isset($_POST['amount'])) {
+    // Only identifiers come from the request. Every payment value is read from the order.
+    if (!isset($_POST['order_id'], $_POST['order_key'], $_POST['payment_code'])) {
         wp_die(esc_html__('Required payment data missing.', 'herepay-for-woocommerce'));
     }
 
-    // Extract and sanitize only the required fields for payment processing
-    $order_id = intval($_POST['order_id']);
+    $order = wc_get_order(absint($_POST['order_id']));
+    $order_key = sanitize_text_field(wp_unslash($_POST['order_key']));
     $payment_code = sanitize_text_field(wp_unslash($_POST['payment_code']));
-    $amount = sanitize_text_field(wp_unslash($_POST['amount']));
-    $name = sanitize_text_field(wp_unslash($_POST['name'] ?? ''));
-    $email = sanitize_email(wp_unslash($_POST['email'] ?? ''));
-    $phone = sanitize_text_field(wp_unslash($_POST['phone'] ?? ''));
-    $description = sanitize_text_field(wp_unslash($_POST['description'] ?? ''));
-    $bank_prefix = sanitize_text_field(wp_unslash($_POST['bank_prefix'] ?? ''));
-    $payment_method = sanitize_text_field(wp_unslash($_POST['payment_method'] ?? ''));
-    $redirect_url = esc_url_raw(wp_unslash($_POST['redirect_url'] ?? ''));
-    $created_at = sanitize_text_field(wp_unslash($_POST['created_at'] ?? ''));
 
-    // Rebuild form data with sanitized values
-    $form_data = [
-        'payment_code' => $payment_code,
-        'amount' => $amount,
-        'name' => $name,
-        'email' => $email,
-        'phone' => $phone,
-        'description' => $description,
-        'bank_prefix' => $bank_prefix,
-        'payment_method' => $payment_method,
-        'redirect_url' => $redirect_url,
-        'created_at' => $created_at
-    ];
+    // The order key proves that this visitor may act on the order
+    if (!$order instanceof WC_Order || !$order->key_is_valid($order_key)) {
+        wp_die(esc_html__('Order not found.', 'herepay-for-woocommerce'));
+    }
 
-    $order = $order_id ? wc_get_order($order_id) : null;
+    if ($payment_code === '' || !hash_equals((string) $order->get_meta('_herepay_payment_code'), $payment_code)) {
+        wp_die(esc_html__('This payment page has expired. Please start the payment again.', 'herepay-for-woocommerce'));
+    }
+
+    if (!$order->needs_payment()) {
+        wp_safe_redirect($order->get_checkout_order_received_url());
+        exit;
+    }
+
+    $form_data = Herepay_WC_Payment_Gateway::get_payment_data($order);
 
     $gateway_options = get_option('woocommerce_herepay_payment_gateway_settings', array());
     $api_key = isset($gateway_options['api_key']) ? $gateway_options['api_key'] : '';
@@ -240,8 +231,6 @@ function herepay_handle_payment_processing()
     if (empty($api_key) || empty($secret_key) || empty($private_key)) {
         wp_die('Herepay credentials not configured. Please configure API Key, Secret Key, and Private Key in WooCommerce > Settings > Payments > Herepay.');
     }
-
-    unset($form_data['checksum']);
 
     ksort($form_data);
     $concatenated_data = implode(',', $form_data);
@@ -307,28 +296,29 @@ function herepay_handle_payment_processing()
  * Herepay refused to start the payment: log it on the order and show the
  * customer a clear page with a way back, instead of raw JSON.
  *
- * @param WC_Order|false|null $order
+ * The page links to the order's payment URL, which contains the order key:
+ * only call this after the visitor's order key has been checked.
+ *
+ * @param WC_Order $order
  * @param string[]            $messages Messages from Herepay.
  */
-function herepay_render_initiate_error($order, array $messages)
+function herepay_render_initiate_error(WC_Order $order, array $messages)
 {
     $messages = array_values(array_unique(array_filter(array_map('trim', $messages))));
     $joined = implode(' ', $messages);
 
-    if ($order) {
-        $order->add_order_note(sprintf(
-            /* translators: %s: error message from Herepay */
-            __('Herepay could not start the payment: %s', 'herepay-for-woocommerce'),
-            $joined
-        ));
-    }
+    $order->add_order_note(sprintf(
+        /* translators: %s: error message from Herepay */
+        __('Herepay could not start the payment: %s', 'herepay-for-woocommerce'),
+        $joined
+    ));
 
     $hint = '';
     if (stripos($joined, 'https') !== false || stripos($joined, 'redirect') !== false) {
         $hint = __('This store must run on HTTPS on a live server. Herepay does not accept http:// or local addresses (localhost, 127.0.0.1) for the redirect and callback URLs.', 'herepay-for-woocommerce');
     }
 
-    $back_url = $order ? $order->get_checkout_payment_url() : wc_get_checkout_url();
+    $back_url = $order->get_checkout_payment_url();
     $logo = HEREPAY_FOR_WOOCOMMERCE_PLUGIN_URL . 'assets/images/herepay-logo.png';
     $css = HEREPAY_FOR_WOOCOMMERCE_PLUGIN_URL . 'assets/payment-form.css?ver=' . rawurlencode(HEREPAY_FOR_WOOCOMMERCE_VERSION);
 

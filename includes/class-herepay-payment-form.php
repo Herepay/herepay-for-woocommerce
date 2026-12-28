@@ -55,12 +55,14 @@ class Herepay_Payment_Form {
     
     public static function display_payment_form() {
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Payment form display, order_id from payment flow
-        if (!isset($_GET['order_id'])) {
+        if (empty($_GET['order_id']) || empty($_GET['key'])) {
             wp_die('Invalid payment request');
         }
         
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Payment form display, order_id from payment flow
         $payment_code = sanitize_text_field(wp_unslash($_GET['order_id']));
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The order key authorises access to the order
+        $order_key = sanitize_text_field(wp_unslash($_GET['key']));
         
         // Find order by payment code
         $orders = wc_get_orders([
@@ -69,35 +71,22 @@ class Herepay_Payment_Form {
             'limit' => 1
         ]);
         
-        if (empty($orders)) {
+        // Same answer for an unknown code and a wrong key, so neither can be probed
+        if (empty($orders) || !$orders[0]->key_is_valid($order_key)) {
             wp_die('Order not found');
         }
         
         $order = $orders[0];
-        $gateway = new Herepay_WC_Payment_Gateway();
         
-        // Get payment data from order meta
+        if (!$order->needs_payment()) {
+            wp_safe_redirect($order->get_checkout_order_received_url());
+            exit;
+        }
+        
+        nocache_headers();
+        
         $bank_prefix = $order->get_meta('_herepay_bank_prefix');
         $payment_method = $order->get_meta('_herepay_payment_method');
-        
-        // Prepare payment data for Herepay API (matching your Node.js example)
-        $data = [
-            'payment_code' => $payment_code,
-            'created_at' => current_time('Y-m-d H:i:s'),
-            'amount' => $order->get_total(),
-            'name' => $order->get_billing_first_name() . ' ' . $order->get_billing_last_name(),
-            'email' => $order->get_billing_email(),
-            'phone' => $order->get_billing_phone() ?: '0123456789',
-            'description' => 'Order #' . $order->get_id() . ' from ' . get_bloginfo('name'),
-            'bank_prefix' => $bank_prefix === 'TEST0021' ? 'TEST0021' : $bank_prefix,
-            'payment_method' => $payment_method === 'Online Banking' ? 'Online Banking' : $payment_method,
-            'redirect_url' => home_url('/herepay-redirect')
-        ];
-        
-        // Don't generate checksum here - let the WordPress handler do it
-        // This avoids potential issues with the generateChecksum method
-        
-        $api_url = $gateway->getEnvironment() . '/api/v1/herepay/initiate';
         
         // Enqueue scripts in the head
         self::enqueue_scripts();
@@ -129,11 +118,10 @@ class Herepay_Payment_Form {
                 <form id="herepay-payment-form" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" method="POST">
                     <input type="hidden" name="action" value="herepay_process">
                     <?php wp_nonce_field('herepay_process_payment', 'herepay_nonce'); ?>
-                    <?php 
-                    foreach ($data as $key => $value): ?>
-                        <input type="hidden" name="<?php echo esc_attr($key); ?>" value="<?php echo esc_attr($value); ?>">
-                    <?php endforeach; ?>
+                    <?php // Identifiers only: the handler reads the amount and customer details from the order. ?>
                     <input type="hidden" name="order_id" value="<?php echo esc_attr($order->get_id()); ?>">
+                    <input type="hidden" name="order_key" value="<?php echo esc_attr($order->get_order_key()); ?>">
+                    <input type="hidden" name="payment_code" value="<?php echo esc_attr($payment_code); ?>">
                 </form>
                 
                 <button type="button" onclick="herepay_submit_payment_form();" class="hp-redirect__btn">

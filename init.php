@@ -494,6 +494,12 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
             return ['result' => 'fail'];
         }
 
+        // Herepay always charges in MYR: an order in another currency would be collected as the same number of RM.
+        if ($order->get_currency() !== 'MYR') {
+            wc_add_notice(__('Herepay only accepts payments in Malaysian Ringgit (MYR).', 'herepay-for-woocommerce'), 'error');
+            return ['result' => 'fail'];
+        }
+
         // Get form data (works for both classic and block checkout)
         $bank_prefix = $this->get_payment_post_data('herepay_bank_prefix');
         $payment_method = $this->get_payment_post_data('herepay_payment_method');
@@ -503,23 +509,12 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
             return ['result' => 'fail'];
         }
 
-        $payment_code = 'PAY' . current_time('YmdHis') . $order_id;
-        $created_at = current_time('Y-m-d H:i:s');
-        
-        $data = [
-            'name' => $order->get_billing_first_name() . ' ' . $order->get_billing_last_name(),
-            'email' => $order->get_billing_email(),
-            'payment_code' => $payment_code,
-            'created_at' => $created_at,
-            'amount' => $order->get_total(),
-            'phone' => $order->get_billing_phone() ?: '0123456789', // Default phone if empty
-            'description' => 'Order #' . $order_id . ' from ' . get_bloginfo('name'),
-            'bank_prefix' => $bank_prefix,
-            'payment_method' => $payment_method
-        ];
+        // The random part keeps payment codes from being guessed.
+        $payment_code = 'PAY' . current_time('YmdHis') . $order_id . strtoupper(wp_generate_password(8, false));
 
         // Store payment reference in order meta
         $order->update_meta_data('_herepay_payment_code', $payment_code);
+        $order->update_meta_data('_herepay_payment_started', time());
         $order->update_meta_data('_herepay_bank_prefix', $bank_prefix);
         $order->update_meta_data('_herepay_payment_method', $payment_method);
         $bank_name = $this->get_payment_post_data('herepay_bank_name');
@@ -534,7 +529,8 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
         // Instead of calling API directly, redirect to payment form
         $payment_form_url = add_query_arg([
             'herepay_payment' => 'form',
-            'order_id' => $payment_code
+            'order_id' => $payment_code,
+            'key' => $order->get_order_key()
         ], home_url());
 
         return [
@@ -544,14 +540,83 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
     }
 
     /**
-     * Get payment form URL for manual form submission
+     * Payment details sent to Herepay. Always built from the order, never from the request,
+     * so the customer cannot change the amount or any other signed value.
      */
-    private function getPaymentFormUrl($data) {
-        // Create a temporary page/endpoint to display the payment form
-        return add_query_arg([
-            'herepay_payment' => 'form',
-            'order_id' => $data['payment_code']
-        ], home_url());
+    public static function get_payment_data(WC_Order $order) {
+        return [
+            'payment_code' => $order->get_meta('_herepay_payment_code'),
+            'created_at' => current_time('Y-m-d H:i:s'),
+            'amount' => (string) $order->get_total(),
+            'name' => sanitize_text_field($order->get_billing_first_name() . ' ' . $order->get_billing_last_name()),
+            'email' => sanitize_email($order->get_billing_email()),
+            'phone' => sanitize_text_field($order->get_billing_phone() ?: '0123456789'),
+            'description' => sanitize_text_field('Order #' . $order->get_id() . ' from ' . wp_specialchars_decode(get_bloginfo('name'), ENT_QUOTES)),
+            'bank_prefix' => $order->get_meta('_herepay_bank_prefix'),
+            'payment_method' => $order->get_meta('_herepay_payment_method'),
+            'redirect_url' => esc_url_raw(home_url('/herepay-redirect'))
+        ];
+    }
+
+    /**
+     * True only when the message was signed with this store's private key.
+     * Without a private key nothing can be verified, so everything is refused.
+     */
+    private function is_checksum_valid(array $data) {
+        if (empty($this->private_key) || empty($data['checksum'])) {
+            return false;
+        }
+        $received = $data['checksum'];
+        unset($data['checksum']);
+
+        return hash_equals($this->generateChecksum($data, $this->private_key), $received);
+    }
+
+    /**
+     * True when the current payment attempt was already recorded, even if the order has since been
+     * refunded, cancelled or moved to a custom status. Herepay messages can be sent again at any time.
+     */
+    private function is_payment_recorded(WC_Order $order) {
+        if ($order->is_paid() || $order->has_status('refunded')) {
+            return true;
+        }
+        // A paid date from before this attempt belongs to an earlier payment.
+        $date_paid = $order->get_date_paid();
+        return $date_paid && $date_paid->getTimestamp() >= (int) $order->get_meta('_herepay_payment_started');
+    }
+
+    /**
+     * Check a successful payment against the order. If the amount or currency differs,
+     * put the order on hold for the merchant to review.
+     *
+     * @return bool True when the order may be completed.
+     */
+    private function confirm_amount(WC_Order $order, array $data) {
+        $currency = $data['currency'] !== '' ? strtoupper($data['currency']) : 'MYR'; // Herepay only charges in MYR
+
+        if (is_numeric($data['amount'])
+            && round((float) $data['amount'], 2) === round((float) $order->get_total(), 2)
+            && $currency === $order->get_currency()) {
+            return true;
+        }
+
+        $note = sprintf(
+            // translators: %1$s is the expected amount, %2$s is the received amount, %3$s is the transaction ID
+            __('Herepay payment does not match the order. Expected: %1$s, Received: %2$s, Transaction ID: %3$s. Check the payment in Herepay before fulfilling this order.', 'herepay-for-woocommerce'),
+            $order->get_currency() . ' ' . $order->get_total(),
+            $currency . ' ' . ($data['amount'] !== '' ? $data['amount'] : '-'),
+            $data['transaction_id'] !== '' ? $data['transaction_id'] : '-'
+        );
+
+        if ($order->has_status(['pending', 'failed'])) {
+            if ($data['transaction_id']) {
+                $order->set_transaction_id($data['transaction_id']);
+            }
+            $order->update_status('on-hold', $note);
+        } else {
+            $order->add_order_note($note);
+        }
+        return false;
     }
 
     /**
@@ -591,21 +656,10 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
 
         $order = $orders[0];
         
-        // Verify callback authenticity using checksum if available
-        if (isset($callback_data['checksum']) && !empty($this->private_key)) {
-            $received_checksum = $callback_data['checksum'];
-            
-            // Create data array without checksum for verification
-            $verify_data = $callback_data;
-            unset($verify_data['checksum']);
-            
-            // Generate checksum to verify
-            $calculated_checksum = $this->generateChecksum($verify_data, $this->private_key);
-            
-            if ($received_checksum !== $calculated_checksum) {
-                $order->add_order_note(__('Herepay callback received with invalid checksum - possible security issue.', 'herepay-for-woocommerce'));
-                wp_die('Invalid checksum', 'Herepay Callback', ['response' => 403]);
-            }
+        // Verify callback authenticity
+        if (!$this->is_checksum_valid($callback_data)) {
+            $order->add_order_note(__('Herepay callback refused: the checksum is missing or invalid, or the Private Key is not set.', 'herepay-for-woocommerce'));
+            wp_die('Invalid checksum', 'Herepay Callback', ['response' => 403]);
         }
         
         $payment_status = $callback_data['status'];
@@ -623,7 +677,7 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
         );
         
         // The redirect (or an earlier callback) already recorded this payment: do not move the order back.
-        if ($order->is_paid()) {
+        if ($this->is_payment_recorded($order)) {
             $order->add_order_note(__('Herepay callback received. The order was already paid, so nothing changed.', 'herepay-for-woocommerce'));
             status_header(200);
             echo 'OK';
@@ -631,20 +685,18 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
         }
 
         if ($is_success) {
-            // Verify amount if provided
-            if ($amount > 0 && abs($order->get_total() - $amount) > 0.01) {
-                $order->add_order_note(sprintf(
-                    // translators: %1$s is the expected amount, %2$s is the received amount
-                    __('Herepay payment amount mismatch. Expected: %1$s, Received: %2$s', 'herepay-for-woocommerce'),
-                    $order->get_total(),
-                    $amount
-                ));
+            if (!$this->confirm_amount($order, $callback_data)) {
+                status_header(200);
+                echo 'OK';
+                exit;
             }
             
             // Mark payment as complete
             if ($transaction_id) {
                 $order->set_transaction_id($transaction_id);
             }
+            
+            $order->set_date_paid(time());
             
             // Update to processing status first, then complete payment
             $order->update_status('processing', __('Payment received via Herepay - processing order.', 'herepay-for-woocommerce'));
@@ -783,25 +835,14 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
         $amount = $redirect_data['amount'];
         $message = $redirect_data['message'];
         
-        // Verify checksum if available and private key is set
-        if (isset($redirect_data['checksum']) && !empty($this->private_key)) {
-            $received_checksum = $redirect_data['checksum'];
+        // Verify redirect authenticity
+        if (!$this->is_checksum_valid($redirect_data)) {
+            $order->add_order_note(__('Herepay redirect refused: the checksum is missing or invalid, or the Private Key is not set.', 'herepay-for-woocommerce'));
             
-            // Create data array without checksum for verification
-            $verify_data = $redirect_data;
-            unset($verify_data['checksum']);
-            
-            // Generate checksum to verify
-            $calculated_checksum = $this->generateChecksum($verify_data, $this->private_key);
-            
-            if ($received_checksum !== $calculated_checksum) {
-                $order->add_order_note(__('Herepay redirect received with invalid checksum.', 'herepay-for-woocommerce'));
-                
-                // Redirect to order pay page with error
-                wc_add_notice(__('Payment verification failed. Please try again.', 'herepay-for-woocommerce'), 'error');
-                wp_redirect($order->get_checkout_payment_url());
-                exit;
-            }
+            // The sender is not verified: never send them to the order's own URLs, which contain the order key.
+            wc_add_notice(__('Payment verification failed. Please contact the store if you have completed the payment.', 'herepay-for-woocommerce'), 'error');
+            wp_redirect(wc_get_cart_url());
+            exit;
         }
         
         // Add redirect note to order
@@ -819,6 +860,7 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
         // Handle both status and status_code for comprehensive coverage
         $is_success = (
             $status_code === '00' || 
+            $payment_status === '00' || 
             strtolower($payment_status) === 'success' || 
             strtolower($payment_status) === 'completed' ||
             strtolower($message) === 'approved'
@@ -826,10 +868,19 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
         
         if ($is_success) {
             // If not already completed, mark as complete
-            if (!$order->is_paid()) {
+            if (!$this->is_payment_recorded($order)) {
+                if (!$this->confirm_amount($order, $redirect_data)) {
+                    WC()->cart->empty_cart();
+                    wc_add_notice(__('We received your payment, but the store needs to check it before your order is confirmed.', 'herepay-for-woocommerce'), 'notice');
+                    wp_redirect($order->get_checkout_order_received_url());
+                    exit;
+                }
+                
                 if ($transaction_id) {
                     $order->set_transaction_id($transaction_id);
                 }
+                
+                $order->set_date_paid(time());
                 
                 // For successful payments, update to processing status first, then complete
                 $order->update_status('processing', __('Payment received via Herepay - processing order.', 'herepay-for-woocommerce'));
@@ -851,39 +902,12 @@ class Herepay_WC_Payment_Gateway extends WC_Payment_Gateway {
         }
 
         // Already paid (the callback came first): a late failed or pending redirect must not undo it.
-        if ($order->is_paid()) {
+        if ($this->is_payment_recorded($order)) {
             wp_redirect($order->get_checkout_order_received_url());
             exit;
         }
         
         switch (strtolower($payment_status)) { // Herepay sends 'Failed', 'Pending', 'Unauthorized'
-            case '00': // Success
-            case 'success':
-            case 'completed':
-                // If not already completed, mark as complete
-                if (!$order->is_paid()) {
-                    if ($transaction_id) {
-                        $order->set_transaction_id($transaction_id);
-                    }
-                    
-                    // For successful payments, update to processing status first, then complete
-                    $order->update_status('processing', __('Payment received via Herepay - processing order.', 'herepay-for-woocommerce'));
-                    
-                    // Then mark payment as complete (this will change status to completed for virtual/downloadable products)
-                    $order->payment_complete();
-                    $order->add_order_note(__('Payment completed successfully via Herepay redirect.', 'herepay-for-woocommerce'));
-                    
-                    // Reduce stock
-                    wc_reduce_stock_levels($order->get_id());
-                }
-                
-                // Clear cart
-                WC()->cart->empty_cart();
-                
-                // Redirect to thank you page
-                wp_redirect($order->get_checkout_order_received_url());
-                exit;
-                
             case '30': // Failed
             case 'failed':
             case 'cancelled':

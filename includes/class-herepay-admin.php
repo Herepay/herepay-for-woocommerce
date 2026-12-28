@@ -27,7 +27,7 @@ class Herepay_Admin {
     public static function enqueue_admin_scripts($hook) {
         if (strpos($hook, 'herepay-settings') !== false) {
             wp_enqueue_script('jquery');
-            wp_enqueue_script('herepay-admin', plugin_dir_url(dirname(__FILE__)) . 'assets/admin.js', ['jquery'], '1.0', true);
+            wp_enqueue_script('herepay-admin', plugin_dir_url(dirname(__FILE__)) . 'assets/admin.js', ['jquery'], HEREPAY_FOR_WOOCOMMERCE_VERSION, true);
             wp_enqueue_style('herepay-admin', plugin_dir_url(dirname(__FILE__)) . 'assets/admin.css', [], '1.0');
             
             wp_localize_script('herepay-admin', 'herepay_ajax', [

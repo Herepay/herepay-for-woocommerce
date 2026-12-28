@@ -2,6 +2,19 @@
 
 All notable changes to the Herepay Payment Gateway for WooCommerce will be documented in this file.
 
+## [1.0.7] - 2026-12-25
+
+### Security
+- Callbacks and redirects from Herepay are refused unless their checksum is valid, including when the Private Key is not set.
+- An order is completed only when the paid amount and currency match. Otherwise it is put on hold with a note for you to review.
+- The payment amount and customer details are read from the order, so they cannot be changed in the browser.
+- The payment page needs the order key and no longer contains the customer's name, email or phone number. Payment codes can no longer be guessed.
+- An old Herepay message no longer changes an order that was already paid and then refunded or moved to another status.
+- Transaction data from Herepay is shown as plain text on the Herepay admin page.
+
+### Changed
+- Herepay is refused at checkout for orders that are not in Malaysian Ringgit (MYR), because Herepay always charges in MYR.
+
 ## [1.0.6] - 2026-12-22
 
 ### Fixed
